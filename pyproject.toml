@@ -1,0 +1,35 @@
+[project]
+name = "ai-cortex"
+version = "0.1.0"
+description = "An agentic CLI coding assistant powered by local LLMs via Ollama"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [
+    { name = "hasanjawad001", email = "hasanjawad001@gmail.com" },
+]
+keywords = ["ai", "agent", "cli", "ollama", "llm", "coding-assistant"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+    "ollama",
+    "rich",
+    "pydantic",
+    "pyyaml",
+]
+
+[project.urls]
+Homepage = "https://github.com/hasanjawad001/ai-cortex"
+Repository = "https://github.com/hasanjawad001/ai-cortex"
+
+[project.scripts]
+ai-cortex = "ai_cortex.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
