@@ -31,7 +31,7 @@ Or install from source:
 git clone https://github.com/hasanjawad001/ai-cortex.git
 cd ai-cortex
 uv venv --python 3.12
-source .venv/bin/activate
+source .venv/bin/activate (if unix) | .venv\Scripts\activate (if windows)
 uv pip install -e .
 ```
 

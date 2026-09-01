@@ -13,6 +13,7 @@ MAX_RETRIES = 2
 LOOP_THRESHOLD = 3
 
 MODEL = "qwen3.5:9b"
+CLIENT = ollama
 DANGEROUS_TOOLS = {"run_bash", "write_file"}
 yolo_mode = False
 
@@ -33,7 +34,7 @@ def chat_with_tools(messages: list[dict]) -> dict | None:
             tool_calls = []
             started_text = False
 
-            for chunk in ollama.chat(model=MODEL, messages=messages, tools=TOOL_SCHEMAS, stream=True):
+            for chunk in CLIENT.chat(model=MODEL, messages=messages, tools=TOOL_SCHEMAS, stream=True):
                 msg = chunk["message"]
                 if msg.get("content"):
                     if not started_text:
@@ -137,12 +138,13 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
 
 
 def main():
-    global yolo_mode, MODEL
+    global yolo_mode, MODEL, CLIENT
 
     create_default_config()
     config = load_config()
 
     MODEL = config["model"]
+    CLIENT = ollama.Client(host=config["host"])    
 
     if "--yolo" in sys.argv:
         yolo_mode = True
