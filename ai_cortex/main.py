@@ -153,7 +153,7 @@ def main():
         if arg.startswith("--model="):
             MODEL = arg.split("=", 1)[1]
 
-    console.print("[bold cyan]ai-cortex[/bold cyan] v0.1.0 — local AI agent")
+    console.print("[bold cyan]ai-cortex[/bold cyan] v0.1.1 — local AI agent")
     mode = "[red]YOLO[/red]" if yolo_mode else "[green]safe[/green]"
     console.print(f"Model: [yellow]{MODEL}[/yellow] | Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
     console.print("Type your request or 'exit' to quit.\n")
