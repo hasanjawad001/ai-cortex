@@ -13,7 +13,8 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 - **Loop detection** — catches the model repeating the same action
 - **Error handling** — retries on failures, catches malformed tool calls
 - **Any LLM server** — local or remote Ollama, any OpenAI-compatible API (e.g. vLLM), or any Anthropic Messages-compatible API
-- **Configurable** — provider, model, host via `~/.ai-cortex/config.yaml` or CLI flags
+- **Guided setup** — on first run, asks for your server URL, detects the server type, lists its models and tests the connection
+- **Configurable** — re-run `ai-cortex --setup` anytime, or override per session with CLI flags
 
 ## Prerequisites
 
@@ -39,8 +40,11 @@ uv pip install -e .
 ## Usage
 
 ```bash
-# Start ai-cortex
+# Start ai-cortex (the first run walks you through setup)
 ai-cortex
+
+# Change server, model or API key later
+ai-cortex --setup
 
 # Skip permission prompts
 ai-cortex --yolo
@@ -71,7 +75,20 @@ ai-cortex> The project name is "ai-cortex", version 0.1.0.
 
 ## Configuration
 
-AI-Cortex creates `~/.ai-cortex/config.yaml` on first run:
+The first time you run `ai-cortex`, a short setup asks for your server URL (Enter keeps the default `http://localhost:11434`). It detects whether the server is Ollama, OpenAI-compatible or Anthropic-compatible, lists the available models (flagging Ollama models without tool support), asks for an API key only if the server requires one, sends a test message, and saves the result. Run `ai-cortex --setup` anytime to change it.
+
+```
+ai-cortex setup — connect to the server that runs your model.
+Server URL [http://localhost:11434]:
+✓ Found: Ollama at http://localhost:11434
+Models on this server:
+  1) qwen3.5:9b (6.6 GB)
+Pick a model (number or name) [1]:
+✓ qwen3.5:9b replied.
+✓ Saved to ~/.ai-cortex/config.yaml
+```
+
+Settings are stored in `~/.ai-cortex/config.yaml` (you can also edit it by hand):
 
 ```yaml
 provider: ollama            # ollama | openai | anthropic

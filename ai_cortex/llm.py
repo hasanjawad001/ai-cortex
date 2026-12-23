@@ -51,7 +51,7 @@ class OllamaBackend:
 
     def chat(self, messages: list[dict], tools: list[dict], on_text: OnText) -> dict:
         content, calls = "", []
-        stream = self.client.chat(model=self.model, messages=self.to_wire(messages), tools=tools, stream=True)
+        stream = self.client.chat(model=self.model, messages=self.to_wire(messages), tools=tools or None, stream=True)
         for chunk in stream:
             msg = chunk["message"]
             if msg.get("content"):
@@ -103,9 +103,10 @@ class OpenAIBackend:
 
     def chat(self, messages: list[dict], tools: list[dict], on_text: OnText) -> dict:
         content, partial = "", {}
-        stream = self.client.chat.completions.create(
-            model=self.model, messages=self.to_wire(messages), tools=tools, stream=True,
-        )
+        kwargs = {"model": self.model, "messages": self.to_wire(messages), "stream": True}
+        if tools:
+            kwargs["tools"] = tools
+        stream = self.client.chat.completions.create(**kwargs)
         for chunk in stream:
             if not chunk.choices:
                 continue
@@ -179,8 +180,9 @@ class AnthropicBackend:
 
     def chat(self, messages: list[dict], tools: list[dict], on_text: OnText) -> dict:
         system, wire = self.to_wire(messages)
-        kwargs = {"model": self.model, "max_tokens": self.max_tokens, "messages": wire,
-                  "tools": self.to_wire_tools(tools)}
+        kwargs = {"model": self.model, "max_tokens": self.max_tokens, "messages": wire}
+        if tools:
+            kwargs["tools"] = self.to_wire_tools(tools)
         if system:
             kwargs["system"] = system
         content = ""

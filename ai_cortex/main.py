@@ -11,8 +11,9 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
 
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
-from ai_cortex.config import load_config, create_default_config, resolve_api_key
+from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
 from ai_cortex.llm import make_backend
+from ai_cortex.setup_wizard import run_setup
 
 console = Console()
 
@@ -202,7 +203,19 @@ def make_input_reader():
 def main():
     global yolo_mode, BACKEND
 
-    create_default_config()
+    first_run = not config_exists()
+    if "--setup" in sys.argv or first_run:
+        if sys.stdin.isatty():
+            if first_run:
+                console.print("[bold cyan]Welcome to ai-cortex![/bold cyan] Let's connect it to your model server.")
+            if run_setup(load_config(), out=console) is None:
+                sys.exit(0)
+        elif first_run:
+            save_config(DEFAULTS)
+        else:
+            console.print("[red]--setup needs an interactive terminal.[/red]")
+            sys.exit(1)
+
     config = load_config()
 
     if "--yolo" in sys.argv:
