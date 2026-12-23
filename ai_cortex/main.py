@@ -1,5 +1,6 @@
 import json
 import sys
+from importlib.metadata import version, PackageNotFoundError
 import ollama
 from rich.console import Console
 from prompt_toolkit import PromptSession
@@ -10,6 +11,11 @@ from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import load_config, create_default_config
 
 console = Console()
+
+try:
+    __version__ = version("ai-cortex")  # single source of truth: pyproject.toml
+except PackageNotFoundError:
+    __version__ = "dev"
 
 MAX_TURNS = 15
 MAX_RETRIES = 2
@@ -198,7 +204,7 @@ def main():
         if arg.startswith("--model="):
             MODEL = arg.split("=", 1)[1]
 
-    console.print("[bold cyan]ai-cortex[/bold cyan] v0.1.1 — local AI agent")
+    console.print(f"[bold cyan]ai-cortex[/bold cyan] v{__version__} — local AI agent")
     mode = "[red]YOLO[/red]" if yolo_mode else "[green]safe[/green]"
     with console.status(f"Loading {MODEL}..."):
         ctx = format_tokens(get_context_length())
