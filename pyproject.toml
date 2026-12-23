@@ -21,6 +21,7 @@ dependencies = [
     "rich",
     "pydantic",
     "pyyaml",
+    "prompt_toolkit",
 ]
 
 [project.urls]

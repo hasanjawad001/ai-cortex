@@ -2,6 +2,9 @@ import json
 import sys
 import ollama
 from rich.console import Console
+from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.key_binding import KeyBindings
 
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import load_config, create_default_config
@@ -155,6 +158,30 @@ def format_tokens(n: int | None) -> str:
     return f"{n // 1024}K" if n % 1024 == 0 else f"{n:,}"
 
 
+def make_input_reader():
+    """Return a function that reads one user message.
+
+    Interactive terminal: multi-line input. Enter sends; Esc+Enter (or Option+Enter)
+    adds a new line. A paste with many lines stays ONE message (bracketed paste).
+    Piped input (not a terminal): plain one-line input.
+    """
+    if not sys.stdin.isatty():
+        return lambda: console.input("[bold green]you>[/bold green] ")
+
+    kb = KeyBindings()
+
+    @kb.add("enter")
+    def _(event):
+        event.current_buffer.validate_and_handle()
+
+    @kb.add("escape", "enter")
+    def _(event):
+        event.current_buffer.insert_text("\n")
+
+    session = PromptSession(multiline=True, key_bindings=kb)
+    return lambda: session.prompt(HTML("<ansigreen><b>you></b></ansigreen> "))
+
+
 def main():
     global yolo_mode, MODEL, CLIENT
 
@@ -176,13 +203,14 @@ def main():
     with console.status(f"Loading {MODEL}..."):
         ctx = format_tokens(get_context_length())
     console.print(f"Model: [yellow]{MODEL}[/yellow] | Context: [yellow]{ctx}[/yellow] | Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
-    console.print("Type your request or 'exit' to quit.\n")
+    console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line.\n")
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    read_input = make_input_reader()
 
     while True:
         try:
-            user_input = console.input("[bold green]you>[/bold green] ")
+            user_input = read_input()
         except (KeyboardInterrupt, EOFError):
             console.print("\nBye!")
             break
