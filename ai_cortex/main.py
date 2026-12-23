@@ -4,7 +4,6 @@ import os
 import platform
 import sys
 from importlib.metadata import version, PackageNotFoundError
-import ollama
 from rich.console import Console
 from rich.markup import escape
 from prompt_toolkit import PromptSession
@@ -12,7 +11,8 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
 
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
-from ai_cortex.config import load_config, create_default_config
+from ai_cortex.config import load_config, create_default_config, resolve_api_key
+from ai_cortex.llm import make_backend
 
 console = Console()
 
@@ -30,8 +30,7 @@ EMPTY_REPLY_NUDGE = (
     "or give your final answer to my original question."
 )
 
-MODEL = "qwen3.5:9b"
-CLIENT = ollama
+BACKEND = None
 DANGEROUS_TOOLS = {"run_bash", "write_file"}
 yolo_mode = False
 
@@ -62,31 +61,24 @@ def build_system_prompt() -> str:
 
 def chat_with_tools(messages: list[dict]) -> dict | None:
     for attempt in range(MAX_RETRIES + 1):
+        started_text = False
+
+        def on_text(text: str):
+            nonlocal started_text
+            if not started_text:
+                console.print("[bold cyan]ai-cortex>[/bold cyan] ", end="")
+                started_text = True
+            console.print(escape(text), end="")
+
         try:
-            full_content = ""
-            tool_calls = []
-            started_text = False
-
-            for chunk in CLIENT.chat(model=MODEL, messages=messages, tools=TOOL_SCHEMAS, stream=True):
-                msg = chunk["message"]
-                if msg.get("content"):
-                    if not started_text:
-                        console.print("[bold cyan]ai-cortex>[/bold cyan] ", end="")
-                        started_text = True
-                    full_content += msg["content"]
-                    console.print(escape(msg["content"]), end="")
-                if msg.get("tool_calls"):
-                    tool_calls.extend(msg["tool_calls"])
-
+            response = BACKEND.chat(messages, TOOL_SCHEMAS, on_text)
             if started_text:
                 console.print()
-
-            response = {"role": "assistant", "content": full_content}
-            if tool_calls:
-                response["tool_calls"] = tool_calls
             return response
         except Exception as e:
-            console.print(f"  [red]Ollama error (attempt {attempt + 1}): {escape(str(e))}[/red]")
+            if started_text:
+                console.print()
+            console.print(f"  [red]LLM error (attempt {attempt + 1}): {escape(str(e))}[/red]")
             if attempt == MAX_RETRIES:
                 return None
     return None
@@ -143,35 +135,32 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
             console.print()
             break
 
-        for tool_call in response["tool_calls"]:
-            try:
-                name = tool_call["function"]["name"]
-                args = tool_call["function"]["arguments"]
-            except (KeyError, TypeError) as e:
-                console.print(f"  [red]Malformed tool call: {escape(str(e))}[/red]")
-                messages.append({"role": "tool", "content": f"Error: malformed tool call — {e}"})
+        for call in response["tool_calls"]:
+            name, args = call["name"], call["arguments"]
+
+            def reply(content: str):
+                messages.append({"role": "tool", "tool_call_id": call["id"], "name": name, "content": content})
+
+            if args is None:
+                console.print(f"  [red]Malformed arguments for {escape(name)}[/red]")
+                reply("Error: tool arguments were not valid JSON. Call the tool again with valid JSON arguments.")
                 continue
 
-            call_sig = f"{name}({json.dumps(args, sort_keys=True)})"
-            recent_calls.append(call_sig)
-
+            recent_calls.append(f"{name}({json.dumps(args, sort_keys=True)})")
             if detect_loop(recent_calls):
-                console.print(f"  [red]Loop detected: {escape(name)} called {LOOP_THRESHOLD}x with same args. Stopping.[/red]")
-                messages.append({"role": "tool", "content": "Error: loop detected — you called the same tool with the same arguments repeatedly. Please try a different approach."})
-                break
+                console.print(f"  [red]Loop detected: {escape(name)} called {LOOP_THRESHOLD}x with same args.[/red]")
+                reply("Error: loop detected — you called the same tool with the same arguments repeatedly. Try a different approach or answer with what you have.")
+                continue
 
             if not ask_permission(name, args):
                 console.print("  [dim]Denied by user.[/dim]")
-                messages.append({"role": "tool", "content": "Error: user denied this tool call."})
+                reply("Error: user denied this tool call.")
                 continue
 
             console.print(f"  [yellow]→ {escape(name)}[/yellow]({escape(json.dumps(args, ensure_ascii=False))})")
-
             result = execute_tool(name, args)
-
             console.print(f"  [dim]{escape(result[:200])}{'...' if len(result) > 200 else ''}[/dim]")
-
-            messages.append({"role": "tool", "tool_name": name, "content": result})
+            reply(result)
 
     else:
         console.print("[red]Reached max turns. Stopping.[/red]\n")
@@ -181,13 +170,9 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
 
 def get_context_length() -> int | None:
     try:
-        CLIENT.generate(model=MODEL, prompt="")
-        for m in CLIENT.ps().models:
-            if m.model == MODEL or m.name == MODEL:
-                return m.context_length
+        return BACKEND.context_length()
     except Exception:
-        pass
-    return None
+        return None
 
 
 def format_tokens(n: int | None) -> str:
@@ -215,26 +200,32 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, MODEL, CLIENT
+    global yolo_mode, BACKEND
 
     create_default_config()
     config = load_config()
-
-    MODEL = config["model"]
-    CLIENT = ollama.Client(host=config["host"])    
 
     if "--yolo" in sys.argv:
         yolo_mode = True
 
     for arg in sys.argv[1:]:
-        if arg.startswith("--model="):
-            MODEL = arg.split("=", 1)[1]
+        for key in ("model", "host", "provider", "api_key", "max_tokens"):
+            if arg.startswith(f"--{key.replace('_', '-')}="):
+                config[key] = arg.split("=", 1)[1]
+
+    try:
+        BACKEND = make_backend(config["provider"], config["host"], config["model"],
+                               resolve_api_key(config), config.get("max_tokens", 8192))
+    except ValueError as e:
+        console.print(f"[red]{escape(str(e))}[/red]")
+        sys.exit(1)
 
     console.print(f"[bold cyan]ai-cortex[/bold cyan] v{__version__} — local AI agent")
     mode = "[red]YOLO[/red]" if yolo_mode else "[green]safe[/green]"
-    with console.status(f"Loading {MODEL}..."):
+    with console.status(f"Connecting to {BACKEND.model}..."):
         ctx = format_tokens(get_context_length())
-    console.print(f"Model: [yellow]{MODEL}[/yellow] | Context: [yellow]{ctx}[/yellow] | Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
+    console.print(f"Model: [yellow]{escape(BACKEND.model)}[/yellow] | Server: {BACKEND.name} @ {escape(BACKEND.host)} | Context: [yellow]{ctx}[/yellow]")
+    console.print(f"Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
     console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line.\n")
 
     messages = [{"role": "system", "content": build_system_prompt()}]

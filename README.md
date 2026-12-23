@@ -1,6 +1,6 @@
 # AI-Cortex
 
-An agentic CLI coding assistant powered entirely by local LLMs via Ollama.
+An agentic CLI coding assistant powered by local LLMs via Ollama, or any OpenAI-compatible or Anthropic-compatible server (vLLM, LM Studio, llama.cpp, ...).
 
 AI-Cortex gives you an agentic coding assistant that runs 100% locally — no API keys, no cloud, full privacy. It uses a local LLM (default: qwen3.5:9b) and an agentic loop that decides which tools to call, executes them, and feeds results back to the model until the task is done.
 
@@ -12,12 +12,13 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 - **Permission prompts** — asks before running bash commands or writing files
 - **Loop detection** — catches the model repeating the same action
 - **Error handling** — retries on failures, catches malformed tool calls
-- **Configurable** — model, host via `~/.ai-cortex/config.yaml` or CLI flags
+- **Any LLM server** — local or remote Ollama, any OpenAI-compatible API (e.g. vLLM), or any Anthropic Messages-compatible API
+- **Configurable** — provider, model, host via `~/.ai-cortex/config.yaml` or CLI flags
 
 ## Prerequisites
 
-- [Ollama](https://ollama.com/) installed and running
-- A local model pulled (e.g. `ollama pull qwen3.5:9b`)
+- [Ollama](https://ollama.com/) installed and running with a model pulled (e.g. `ollama pull qwen3.5:9b`), **or**
+- Access to an OpenAI-compatible server (e.g. vLLM) serving a model that supports tool calling
 
 ## Install
 
@@ -46,6 +47,15 @@ ai-cortex --yolo
 
 # Use a different model
 ai-cortex --model=llama3:8b
+
+# Use a remote Ollama server
+ai-cortex --host=http://gpu-server:11434 --model=gemma3:27b
+
+# Use a vLLM (or other OpenAI-compatible) server
+ai-cortex --provider=openai --host=http://gpu-server:8000/v1 --model=Qwen/Qwen3-8B
+
+# Use an Anthropic Messages-compatible server
+ai-cortex --provider=anthropic --host=http://gpu-server:8001 --model=my-model
 ```
 
 ### Example
@@ -64,9 +74,20 @@ ai-cortex> The project name is "ai-cortex", version 0.1.0.
 AI-Cortex creates `~/.ai-cortex/config.yaml` on first run:
 
 ```yaml
+provider: ollama            # ollama | openai | anthropic
 model: qwen3.5:9b
 host: http://localhost:11434
+api_key: null               # only if the server needs one
+max_tokens: 8192            # max reply length (used by the anthropic provider)
 ```
+
+- **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
+- **`provider: openai`** — talks to any OpenAI-compatible `/v1` API (vLLM, LM Studio, llama.cpp server, Ollama's own `/v1`). `/v1` is added to `host` automatically if missing. vLLM reports its context size (`max_model_len`); other servers show `unknown`.
+- **`provider: anthropic`** — talks to any Anthropic Messages-compatible API (`/v1/messages`), e.g. an Anthropic-compatible gateway in front of vLLM, or Ollama (0.14+). A trailing `/v1` on `host` is removed automatically.
+- `api_key` can also come from the `AI_CORTEX_API_KEY` environment variable, or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` depending on the provider.
+- CLI flags override the file: `--provider=`, `--host=`, `--model=`, `--api-key=`, `--max-tokens=`.
+
+For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it accepts network connections. For vLLM, enable tool calling, e.g. `vllm serve <model> --enable-auto-tool-choice --tool-call-parser hermes`.
 
 ## How It Works
 

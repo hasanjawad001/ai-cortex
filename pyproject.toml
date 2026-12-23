@@ -17,7 +17,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
+    "anthropic",
     "ollama",
+    "openai",
     "rich",
     "pydantic",
     "pyyaml",
