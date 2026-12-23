@@ -137,6 +137,24 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
     return messages
 
 
+def get_context_length() -> int | None:
+    """Load the model (empty prompt = load only) and read its context size from ollama ps."""
+    try:
+        CLIENT.generate(model=MODEL, prompt="")
+        for m in CLIENT.ps().models:
+            if m.model == MODEL or m.name == MODEL:
+                return m.context_length
+    except Exception:
+        pass
+    return None
+
+
+def format_tokens(n: int | None) -> str:
+    if not n:
+        return "unknown"
+    return f"{n // 1024}K" if n % 1024 == 0 else f"{n:,}"
+
+
 def main():
     global yolo_mode, MODEL, CLIENT
 
@@ -155,7 +173,9 @@ def main():
 
     console.print("[bold cyan]ai-cortex[/bold cyan] v0.1.1 — local AI agent")
     mode = "[red]YOLO[/red]" if yolo_mode else "[green]safe[/green]"
-    console.print(f"Model: [yellow]{MODEL}[/yellow] | Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
+    with console.status(f"Loading {MODEL}..."):
+        ctx = format_tokens(get_context_length())
+    console.print(f"Model: [yellow]{MODEL}[/yellow] | Context: [yellow]{ctx}[/yellow] | Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
     console.print("Type your request or 'exit' to quit.\n")
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
