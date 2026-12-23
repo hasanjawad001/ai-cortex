@@ -7,7 +7,9 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 ## Features
 
 - **Agentic loop** — model autonomously decides which tools to call and chains them together
-- **6 built-in tools** — `read_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`
+- **7 built-in tools** — `read_file`, `edit_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`
+- **Targeted edits** — `edit_file` replaces exact text (tolerates trailing-space and line-number-prefix mistakes) and shows a diff before applying
+- **Context management** — when the conversation nears the model's context window, old tool outputs are shortened, older turns are summarized, and as a last resort the oldest turns are dropped
 - **Streaming output** — responses appear token by token
 - **Permission prompts** — asks before running bash commands or writing files
 - **Loop detection** — catches the model repeating the same action
@@ -51,6 +53,9 @@ ai-cortex --yolo
 
 # Use a different model
 ai-cortex --model=llama3:8b
+
+# Override the context window used for context management
+ai-cortex --context-window=32768
 
 # Use a remote Ollama server
 ai-cortex --host=http://gpu-server:11434 --model=gemma3:27b
@@ -96,6 +101,7 @@ model: qwen3.5:9b
 host: http://localhost:11434
 api_key: null               # only if the server needs one
 max_tokens: 8192            # max reply length (used by the anthropic provider)
+context_window: null        # null = use the size the server reports
 ```
 
 - **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
@@ -106,6 +112,10 @@ max_tokens: 8192            # max reply length (used by the anthropic provider)
 
 For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it accepts network connections. For vLLM, enable tool calling, e.g. `vllm serve <model> --enable-auto-tool-choice --tool-call-parser hermes`.
 
+### Commands
+
+Inside a session: `/context` shows how much of the context budget is used, `/clear` starts a fresh conversation, `/help` lists commands, `exit` quits.
+
 ## How It Works
 
 1. You type a request
@@ -113,6 +123,15 @@ For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it acce
 3. AI-Cortex executes the tool and feeds the result back
 4. The LLM either calls another tool or responds with a summary
 5. Repeat until done (max 15 turns)
+
+## Development
+
+```bash
+uv pip install -e . pytest
+pytest
+```
+
+Tests use fake model servers and a temporary config directory, so they never touch your real `~/.ai-cortex/config.yaml` and don't need a running model.
 
 ## License
 

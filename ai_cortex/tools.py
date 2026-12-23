@@ -1,3 +1,4 @@
+import difflib
 import os
 import re
 import subprocess
@@ -52,6 +53,121 @@ def write_file(path: str, content: str) -> str:
         return f"Successfully wrote to {path}"
     except Exception as e:
         return f"Error: {e}"
+
+
+LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+[|:-] ?", re.MULTILINE)
+EDIT_SNIPPET_CONTEXT = 3
+
+
+def strip_line_numbers(text: str) -> str:
+    lines = text.split("\n")
+    if lines and all(LINE_NUMBER_PREFIX.match(l) for l in lines if l.strip()):
+        return LINE_NUMBER_PREFIX.sub("", text)
+    return text
+
+
+def find_ignoring_trailing_space(content: str, old_text: str) -> list[tuple[int, int]]:
+    file_lines = content.splitlines(keepends=True)
+    want = [l.rstrip() for l in old_text.rstrip("\n").split("\n")]
+    offsets, pos = [], 0
+    for line in file_lines:
+        offsets.append(pos)
+        pos += len(line)
+    offsets.append(pos)
+    spans = []
+    for i in range(len(file_lines) - len(want) + 1):
+        if all(file_lines[i + j].rstrip() == want[j] for j in range(len(want))):
+            end = offsets[i + len(want)]
+            if not old_text.endswith("\n") and file_lines[i + len(want) - 1].endswith("\n"):
+                end -= len(file_lines[i + len(want) - 1]) - len(file_lines[i + len(want) - 1].rstrip("\r\n"))
+            spans.append((offsets[i], end))
+    return spans
+
+
+def closest_lines_hint(content: str, old_text: str) -> str:
+    first = next((l.strip() for l in old_text.split("\n") if l.strip()), "")
+    lines = content.split("\n")
+    candidates = difflib.get_close_matches(first, [l.strip() for l in lines], n=1, cutoff=0.5)
+    if not candidates:
+        return ""
+    idx = next(i for i, l in enumerate(lines) if l.strip() == candidates[0])
+    lo, hi = max(0, idx - 2), min(len(lines), idx + 3)
+    snippet = "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
+    return f"\nClosest match in the file:\n{snippet}"
+
+
+def numbered_snippet(content: str, start: int, end: int) -> str:
+    lines = content.split("\n")
+    first = content[:start].count("\n")
+    last = first + content[start:end].count("\n")
+    lo, hi = max(0, first - EDIT_SNIPPET_CONTEXT), min(len(lines), last + EDIT_SNIPPET_CONTEXT + 1)
+    return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
+
+
+def edit_file(path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
+    if not os.path.isfile(path):
+        return f"Error: file not found: {path}. Use write_file to create a new file."
+    try:
+        with open(path, "r", newline="", errors="replace") as f:
+            content = f.read()
+    except Exception as e:
+        return f"Error: {e}"
+    if not old_text:
+        return "Error: old_text is empty. Give the exact text to replace (use write_file to create files)."
+    if old_text == new_text:
+        return "Error: old_text and new_text are identical; nothing to change."
+
+    if "\r\n" in content and "\r\n" not in old_text:
+        old_text, new_text = old_text.replace("\n", "\r\n"), new_text.replace("\n", "\r\n")
+
+    note = ""
+    count = content.count(old_text)
+    if count == 0:
+        stripped_old = strip_line_numbers(old_text)
+        if stripped_old != old_text and content.count(stripped_old):
+            old_text, new_text = stripped_old, strip_line_numbers(new_text)
+            count = content.count(old_text)
+            note = " (line-number prefixes from read_file were removed from old_text/new_text)"
+    if count == 0:
+        spans = find_ignoring_trailing_space(content, strip_line_numbers(old_text))
+        if len(spans) == 1:
+            start, end = spans[0]
+            updated = content[:start] + strip_line_numbers(new_text) + content[end:]
+            return write_edit(path, updated, start, start + len(strip_line_numbers(new_text)), 1,
+                              " (matched ignoring trailing whitespace)")
+        if len(spans) > 1:
+            count = len(spans)
+        else:
+            return ("Error: old_text was not found in the file. It must match the file exactly, including "
+                    "indentation. Read the file again and copy the text without line-number prefixes."
+                    + closest_lines_hint(content, old_text))
+    if count > 1 and not replace_all:
+        first_lines = []
+        pos = content.find(old_text)
+        while pos != -1 and len(first_lines) < 10:
+            first_lines.append(str(content[:pos].count("\n") + 1))
+            pos = content.find(old_text, pos + 1)
+        where = f" at lines {', '.join(first_lines)}" if first_lines else ""
+        return (f"Error: old_text appears {count} times{where}. Include more surrounding lines so it is "
+                "unique, or set replace_all to true to change every occurrence.")
+
+    start = content.find(old_text)
+    if replace_all:
+        updated = content.replace(old_text, new_text)
+    else:
+        updated = content[:start] + new_text + content[start + len(old_text):]
+    return write_edit(path, updated, start, start + len(new_text), count if replace_all else 1, note)
+
+
+def write_edit(path: str, updated: str, start: int, end: int, replaced: int, note: str) -> str:
+    try:
+        with open(path, "w", newline="") as f:
+            f.write(updated)
+    except Exception as e:
+        return f"Error: {e}"
+    plural = "s" if replaced != 1 else ""
+    return (f"Edited {path}: replaced {replaced} occurrence{plural}{note}. The edited area now reads:\n"
+            + numbered_snippet(updated, start, end))
 
 
 def run_bash(command: str) -> str:
@@ -171,6 +287,7 @@ def fetch_url(url: str) -> str:
 TOOL_FUNCTIONS = {
     "read_file": read_file,
     "write_file": write_file,
+    "edit_file": edit_file,
     "run_bash": run_bash,
     "list_dir": list_dir,
     "search_files": search_files,
@@ -202,14 +319,39 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Write content to a file at the given path",
+            "description": (
+                "Create a new file, or completely replace a file's contents. To change part of an existing "
+                "file, use edit_file instead."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File path to write to"},
-                    "content": {"type": "string", "description": "Content to write"},
+                    "content": {"type": "string", "description": "The full content of the file"},
                 },
                 "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": (
+                "Change part of an existing file by replacing an exact piece of text. Read the file first. "
+                "old_text must match the file exactly, including indentation, WITHOUT the line-number "
+                "prefixes shown by read_file. Include a few surrounding lines so old_text is unique. "
+                "Returns the edited lines so you can check the result."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File to edit"},
+                    "old_text": {"type": "string", "description": "Exact existing text to replace"},
+                    "new_text": {"type": "string", "description": "Replacement text"},
+                    "replace_all": {"type": "boolean", "description": "Replace every occurrence. Default false."},
+                },
+                "required": ["path", "old_text", "new_text"],
             },
         },
     },

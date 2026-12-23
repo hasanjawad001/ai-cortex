@@ -1,4 +1,5 @@
 import datetime
+import difflib
 import json
 import os
 import platform
@@ -12,6 +13,7 @@ from prompt_toolkit.key_binding import KeyBindings
 
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
+from ai_cortex.context import ContextManager, make_summarizer
 from ai_cortex.llm import make_backend
 from ai_cortex.setup_wizard import run_setup
 
@@ -32,7 +34,9 @@ EMPTY_REPLY_NUDGE = (
 )
 
 BACKEND = None
-DANGEROUS_TOOLS = {"run_bash", "write_file"}
+CONTEXT = ContextManager(None)
+DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file"}
+PREVIEW_MAX_LINES = 30
 yolo_mode = False
 
 SYSTEM_PROMPT_TEMPLATE = """You are ai-cortex, a local AI agent running in the user's terminal. You help with software engineering and with questions about the user's files, using the tools available to you.
@@ -49,7 +53,8 @@ How to work:
    - Then read_file with offset/limit around the matching line numbers to get the full details.
    - read_file returns at most 200 lines per call. If it says more lines remain, the answer may be in the part you have NOT read yet: search or keep reading before you answer.
 3. Only say something is "not found" after you have searched for it with search_files using several keywords.
-4. Call tools one at a time. When done, answer directly and concisely. If the user asks for a short answer (e.g. "in 2 lines"), keep to that length."""
+4. To change part of an existing file, read it, then use edit_file. Use write_file only to create a new file or rewrite one completely.
+5. Call tools one at a time. When done, answer directly and concisely. If the user asks for a short answer (e.g. "in 2 lines"), keep to that length."""
 
 
 def build_system_prompt() -> str:
@@ -95,10 +100,37 @@ def execute_tool(name: str, args: dict) -> str:
         return f"Error executing {name}: {e}"
 
 
+def preview_lines(name: str, args: dict) -> list[str]:
+    if name == "edit_file":
+        old, new = str(args.get("old_text", "")), str(args.get("new_text", ""))
+        return list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1))[2:]
+    if name == "write_file":
+        path, content = str(args.get("path", "")), str(args.get("content", ""))
+        if os.path.isfile(path):
+            with open(path, errors="replace") as f:
+                current = f.read()
+            return list(difflib.unified_diff(current.splitlines(), content.splitlines(), lineterm="", n=1))[2:]
+        return [f"+{line}" for line in content.splitlines()]
+    return []
+
+
+def show_preview(name: str, args: dict):
+    lines = preview_lines(name, args)
+    for line in lines[:PREVIEW_MAX_LINES]:
+        color = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
+        console.print(f"    [{color}]{escape(line)}[/{color}]")
+    if len(lines) > PREVIEW_MAX_LINES:
+        console.print(f"    [dim]... {len(lines) - PREVIEW_MAX_LINES} more lines[/dim]")
+
+
 def ask_permission(name: str, args: dict) -> bool:
     if yolo_mode or name not in DANGEROUS_TOOLS:
         return True
-    console.print(f"  [bold red]⚠ {escape(name)}[/bold red]({escape(json.dumps(args, ensure_ascii=False))})")
+    if name in ("edit_file", "write_file"):
+        console.print(f"  [bold red]⚠ {escape(name)}[/bold red] {escape(str(args.get('path', '')))}")
+        show_preview(name, args)
+    else:
+        console.print(f"  [bold red]⚠ {escape(name)}[/bold red]({escape(json.dumps(args, ensure_ascii=False))})")
     answer = console.input("  Allow? [bold](y/n)[/bold] ").strip().lower()
     return answer in ("y", "yes")
 
@@ -116,6 +148,11 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
     empty_nudges = 0
 
     for turn in range(MAX_TURNS):
+        fitted, notes = CONTEXT.fit(messages)
+        for note in notes:
+            console.print(f"  [dim]{escape(note)}[/dim]")
+        messages[:] = fitted
+
         response = chat_with_tools(messages)
 
         if response is None:
@@ -125,7 +162,7 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
         if not response.get("tool_calls") and not response["content"].strip():
             if empty_nudges < MAX_EMPTY_NUDGES:
                 empty_nudges += 1
-                messages.append({"role": "user", "content": EMPTY_REPLY_NUDGE})
+                messages.append({"role": "user", "kind": "nudge", "content": EMPTY_REPLY_NUDGE})
                 continue
             console.print("[red]Model returned an empty reply. Try rephrasing.[/red]\n")
             break
@@ -176,6 +213,32 @@ def get_context_length() -> int | None:
         return None
 
 
+def summarize_with_backend(messages: list[dict]) -> str:
+    with console.status("Summarizing earlier conversation to save context..."):
+        return BACKEND.chat(messages, [], lambda _: None)["content"]
+
+
+def new_conversation() -> list[dict]:
+    return [{"role": "system", "content": build_system_prompt()}]
+
+
+def handle_command(command: str, messages: list[dict]) -> list[dict]:
+    name = command.split()[0].lower()
+    if name == "/clear":
+        console.print("[dim]Conversation cleared.[/dim]\n")
+        return new_conversation()
+    if name == "/context":
+        used, budget = CONTEXT.usage(messages), CONTEXT.budget
+        turns = sum(1 for m in messages if m["role"] == "user" and m.get("kind") is None)
+        console.print(f"[dim]Context: ~{used:,} / {budget:,} tokens used "
+                      f"({used * 100 // max(budget, 1)}% of budget; window {CONTEXT.context_window:,}), "
+                      f"{turns} turns, {len(messages)} messages.[/dim]\n")
+        return messages
+    console.print("[dim]Commands: /context = show context usage, /clear = start a fresh conversation, "
+                  "exit = quit.[/dim]\n")
+    return messages
+
+
 def format_tokens(n: int | None) -> str:
     if not n:
         return "unknown"
@@ -201,7 +264,7 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, BACKEND
+    global yolo_mode, BACKEND, CONTEXT
 
     first_run = not config_exists()
     if "--setup" in sys.argv or first_run:
@@ -222,7 +285,7 @@ def main():
         yolo_mode = True
 
     for arg in sys.argv[1:]:
-        for key in ("model", "host", "provider", "api_key", "max_tokens"):
+        for key in ("model", "host", "provider", "api_key", "max_tokens", "context_window"):
             if arg.startswith(f"--{key.replace('_', '-')}="):
                 config[key] = arg.split("=", 1)[1]
 
@@ -236,12 +299,15 @@ def main():
     console.print(f"[bold cyan]ai-cortex[/bold cyan] v{__version__} — local AI agent")
     mode = "[red]YOLO[/red]" if yolo_mode else "[green]safe[/green]"
     with console.status(f"Connecting to {BACKEND.model}..."):
-        ctx = format_tokens(get_context_length())
+        detected = get_context_length()
+    window = int(config.get("context_window") or detected or 0) or None
+    CONTEXT = ContextManager(window, TOOL_SCHEMAS, make_summarizer(summarize_with_backend))
+    ctx = format_tokens(window) if window else f"unknown (assuming {format_tokens(CONTEXT.context_window)})"
     console.print(f"Model: [yellow]{escape(BACKEND.model)}[/yellow] | Server: {BACKEND.name} @ {escape(BACKEND.host)} | Context: [yellow]{ctx}[/yellow]")
     console.print(f"Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
-    console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line.\n")
+    console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line, /help = commands.\n")
 
-    messages = [{"role": "system", "content": build_system_prompt()}]
+    messages = new_conversation()
     read_input = make_input_reader()
 
     while True:
@@ -256,6 +322,10 @@ def main():
             break
 
         if not user_input.strip():
+            continue
+
+        if user_input.strip().startswith("/"):
+            messages = handle_command(user_input.strip(), messages)
             continue
 
         messages = agent_loop(user_input, messages)
