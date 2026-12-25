@@ -3,7 +3,7 @@ import yaml
 
 CONFIG_DIR = os.path.expanduser("~/.ai-cortex")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.yaml")
-CONFIG_KEYS = ("provider", "model", "host", "api_key", "max_tokens", "context_window")
+CONFIG_KEYS = ("provider", "model", "host", "api_key", "max_tokens", "context_window", "max_sessions")
 
 DEFAULTS = {
     "provider": "ollama",
@@ -12,6 +12,7 @@ DEFAULTS = {
     "api_key": None,
     "max_tokens": 8192,
     "context_window": None,
+    "max_sessions": 50,
 }
 
 

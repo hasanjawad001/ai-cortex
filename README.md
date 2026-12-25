@@ -10,6 +10,7 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 - **7 built-in tools** — `read_file`, `edit_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`
 - **Readable web pages** — `fetch_url` turns HTML into clean text (headings, lists, tables, code, links; no scripts or menus), reads long pages in chunks, and can `find` lines on a page
 - **Targeted edits** — `edit_file` replaces exact text (tolerates trailing-space and line-number-prefix mistakes) and shows a diff before applying
+- **Saved sessions** — every conversation is saved locally; continue the latest one with `--continue` or pick one with `--resume`
 - **Context management** — when the conversation nears the model's context window, old tool outputs are shortened, older turns are summarized, and as a last resort the oldest turns are dropped
 - **Streaming output** — responses appear token by token
 - **Permission prompts** — asks before running bash commands, writing or editing files, and fetching URLs
@@ -48,6 +49,10 @@ ai-cortex
 
 # Change server, model or API key later
 ai-cortex --setup
+
+# Continue your latest session in this folder, or pick a saved session
+ai-cortex --continue
+ai-cortex --resume
 
 # Skip permission prompts
 ai-cortex --yolo
@@ -103,6 +108,7 @@ host: http://localhost:11434
 api_key: null               # only if the server needs one
 max_tokens: 8192            # max reply length (used by the anthropic provider)
 context_window: null        # null = use the size the server reports
+max_sessions: 50            # saved sessions to keep (0 = don't save)
 ```
 
 - **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
@@ -115,7 +121,11 @@ For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it acce
 
 ### Commands
 
-Inside a session: `/context` shows how much of the context budget is used, `/clear` starts a fresh conversation, `/help` lists commands, `exit` quits.
+Inside a session: `/context` shows how much of the context budget is used, `/clear` starts a fresh conversation, `/resume` switches to a saved session, `/help` lists commands, `exit` quits.
+
+### Sessions
+
+Each run of `ai-cortex` is a session, saved after every turn to `~/.ai-cortex/sessions/` (one JSON file per session, readable only by you; nothing leaves your machine). Sessions where you typed nothing are not saved. Only the newest 50 (by last use) are kept — set `max_sessions` in the config to change this, or `0` to turn saving off. A resumed session gets a fresh system prompt (today's date, current folder), and if it is too long for the model, context management shortens or summarizes it automatically. Saved sessions can contain file contents and command output from your work, so treat that folder as private.
 
 ## How It Works
 

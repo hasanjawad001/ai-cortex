@@ -15,6 +15,7 @@ from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
 from ai_cortex.context import ContextManager, make_summarizer
 from ai_cortex.llm import make_backend
+from ai_cortex import sessions
 from ai_cortex.setup_wizard import run_setup
 
 console = Console()
@@ -34,6 +35,10 @@ EMPTY_REPLY_NUDGE = (
 )
 
 BACKEND = None
+SESSION = None
+MAX_SESSIONS = sessions.DEFAULT_MAX_SESSIONS
+RESUME_LIST_LIMIT = 15
+PREVIEW_CHARS = 200
 CONTEXT = ContextManager(None)
 DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file", "fetch_url"}
 PREVIEW_MAX_LINES = 30
@@ -222,11 +227,70 @@ def new_conversation() -> list[dict]:
     return [{"role": "system", "content": build_system_prompt()}]
 
 
+def begin_new_session():
+    global SESSION
+    SESSION = sessions.start_session(os.getcwd(), getattr(BACKEND, "model", ""), getattr(BACKEND, "name", ""))
+
+
+def persist(messages: list[dict]):
+    if SESSION is None:
+        return
+    if BACKEND is not None:
+        SESSION.model, SESSION.provider = BACKEND.model, BACKEND.name
+    try:
+        sessions.save_session(SESSION, messages, MAX_SESSIONS)
+    except Exception as e:
+        console.print(f"  [dim]could not save session: {escape(str(e))}[/dim]")
+
+
+def shorten(text: str) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= PREVIEW_CHARS else text[:PREVIEW_CHARS - 1] + "…"
+
+
+def resume_from(data: dict) -> list[dict]:
+    global SESSION
+    SESSION = sessions.session_from_data(data)
+    console.print(f"[green]Resumed session[/green] {escape(sessions.describe(data))}")
+    if data.get("cwd") and data["cwd"] != os.getcwd():
+        console.print(f"[yellow]Note: it was started in {escape(data['cwd'])}; you are now in "
+                      f"{escape(os.getcwd())}.[/yellow]")
+    question, answer = sessions.last_exchange(data["messages"])
+    if question:
+        console.print(f"  [dim]last you> {escape(shorten(question))}[/dim]")
+    if answer:
+        console.print(f"  [dim]last ai-cortex> {escape(shorten(answer))}[/dim]")
+    console.print()
+    return new_conversation() + data["messages"]
+
+
+def pick_session() -> dict | None:
+    found = sessions.list_sessions(limit=RESUME_LIST_LIMIT)
+    if not found:
+        console.print("[dim]No saved sessions yet.[/dim]\n")
+        return None
+    here = os.getcwd()
+    console.print("Recent sessions ([cyan]*[/cyan] = this folder):")
+    for i, data in enumerate(found, 1):
+        mark = "[cyan]*[/cyan]" if data.get("cwd") == here else " "
+        console.print(f"  {i:>2}) {mark} {escape(sessions.describe(data))}")
+    answer = console.input("Pick a session number (Enter to cancel): ").strip()
+    if answer.isdigit() and 1 <= int(answer) <= len(found):
+        return found[int(answer) - 1]
+    console.print("[dim]Cancelled.[/dim]\n")
+    return None
+
+
 def handle_command(command: str, messages: list[dict]) -> list[dict]:
     name = command.split()[0].lower()
     if name == "/clear":
-        console.print("[dim]Conversation cleared.[/dim]\n")
+        begin_new_session()
+        console.print("[dim]Conversation cleared. Started a new session.[/dim]\n")
         return new_conversation()
+    if name == "/resume":
+        persist(messages)
+        chosen = pick_session()
+        return resume_from(chosen) if chosen else messages
     if name == "/context":
         used, budget = CONTEXT.usage(messages), CONTEXT.budget
         turns = sum(1 for m in messages if m["role"] == "user" and m.get("kind") is None)
@@ -235,7 +299,7 @@ def handle_command(command: str, messages: list[dict]) -> list[dict]:
                       f"{turns} turns, {len(messages)} messages.[/dim]\n")
         return messages
     console.print("[dim]Commands: /context = show context usage, /clear = start a fresh conversation, "
-                  "exit = quit.[/dim]\n")
+                  "/resume = continue a saved session, exit = quit.[/dim]\n")
     return messages
 
 
@@ -264,7 +328,7 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, BACKEND, CONTEXT
+    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS
 
     first_run = not config_exists()
     if "--setup" in sys.argv or first_run:
@@ -307,7 +371,27 @@ def main():
     console.print(f"Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
     console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line, /help = commands.\n")
 
+    MAX_SESSIONS = int(config.get("max_sessions") if config.get("max_sessions") is not None
+                       else sessions.DEFAULT_MAX_SESSIONS)
     messages = new_conversation()
+    begin_new_session()
+    resume_arg = next((a for a in sys.argv[1:] if a.startswith("--resume=")), None)
+    if "--continue" in sys.argv:
+        latest = sessions.list_sessions(cwd=os.getcwd(), limit=1)
+        if latest:
+            messages = resume_from(latest[0])
+        else:
+            console.print("[dim]No saved session in this folder yet; starting a new one.[/dim]\n")
+    elif resume_arg:
+        data = sessions.load_session(resume_arg.split("=", 1)[1])
+        if data:
+            messages = resume_from(data)
+        else:
+            console.print(f"[red]No saved session with id {escape(resume_arg.split('=', 1)[1])}.[/red]\n")
+    elif "--resume" in sys.argv:
+        chosen = pick_session()
+        if chosen:
+            messages = resume_from(chosen)
     read_input = make_input_reader()
 
     while True:
@@ -329,6 +413,7 @@ def main():
             continue
 
         messages = agent_loop(user_input, messages)
+        persist(messages)
 
 
 if __name__ == "__main__":
