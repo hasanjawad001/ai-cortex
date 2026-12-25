@@ -11,6 +11,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
 
+from ai_cortex import tools
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
 from ai_cortex.context import ContextManager, make_summarizer
@@ -25,7 +26,7 @@ try:
 except PackageNotFoundError:
     __version__ = "dev"
 
-MAX_TURNS = 15
+MAX_TURNS = 50
 MAX_RETRIES = 2
 LOOP_THRESHOLD = 3
 MAX_EMPTY_NUDGES = 2
@@ -147,12 +148,28 @@ def detect_loop(recent_calls: list[str]) -> bool:
     return len(set(last_n)) == 1
 
 
+def ask_keep_going() -> bool:
+    if not sys.stdin.isatty():
+        return False
+    console.print(f"[yellow]The model has used {MAX_TURNS} replies on this request (max_turns).[/yellow]")
+    answer = console.input("  Keep going? [bold](y/n)[/bold] ").strip().lower()
+    return answer in ("y", "yes")
+
+
 def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
     messages.append({"role": "user", "content": user_input})
     recent_calls = []
     empty_nudges = 0
 
-    for turn in range(MAX_TURNS):
+    turns_used = total_turns = 0
+    while True:
+        if turns_used >= MAX_TURNS:
+            if not ask_keep_going():
+                console.print(f"[red]Stopped after {total_turns} model replies.[/red]\n")
+                break
+            turns_used = 0
+        turns_used += 1
+        total_turns += 1
         fitted, notes = CONTEXT.fit(messages)
         for note in notes:
             console.print(f"  [dim]{escape(note)}[/dim]")
@@ -205,8 +222,6 @@ def agent_loop(user_input: str, messages: list[dict]) -> list[dict]:
             console.print(f"  [dim]{escape(result[:200])}{'...' if len(result) > 200 else ''}[/dim]")
             reply(result)
 
-    else:
-        console.print("[red]Reached max turns. Stopping.[/red]\n")
 
     return messages
 
@@ -328,7 +343,7 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS
+    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS, MAX_TURNS
 
     first_run = not config_exists()
     if "--setup" in sys.argv or first_run:
@@ -349,9 +364,16 @@ def main():
         yolo_mode = True
 
     for arg in sys.argv[1:]:
-        for key in ("model", "host", "provider", "api_key", "max_tokens", "context_window"):
+        for key in ("model", "host", "provider", "api_key", "max_tokens", "context_window", "max_turns", "bash_timeout"):
             if arg.startswith(f"--{key.replace('_', '-')}="):
                 config[key] = arg.split("=", 1)[1]
+
+    try:
+        MAX_TURNS = max(1, int(config.get("max_turns") or DEFAULTS["max_turns"]))
+        tools.BASH_TIMEOUT = max(1, int(config.get("bash_timeout") or DEFAULTS["bash_timeout"]))
+    except (TypeError, ValueError):
+        console.print("[red]max_turns and bash_timeout must be whole numbers.[/red]")
+        sys.exit(1)
 
     try:
         BACKEND = make_backend(config["provider"], config["host"], config["model"],

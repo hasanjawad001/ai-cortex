@@ -109,13 +109,16 @@ api_key: null               # only if the server needs one
 max_tokens: 8192            # max reply length (used by the anthropic provider)
 context_window: null        # null = use the size the server reports
 max_sessions: 50            # saved sessions to keep (0 = don't save)
+max_turns: 50               # model replies per request before asking "keep going?"
+bash_timeout: 300           # seconds a run_bash command may run before it is stopped
 ```
 
 - **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
 - **`provider: openai`** — talks to any OpenAI-compatible `/v1` API (vLLM, LM Studio, llama.cpp server, Ollama's own `/v1`). `/v1` is added to `host` automatically if missing. vLLM reports its context size (`max_model_len`); other servers show `unknown`.
 - **`provider: anthropic`** — talks to any Anthropic Messages-compatible API (`/v1/messages`), e.g. an Anthropic-compatible gateway in front of vLLM, or Ollama (0.14+). A trailing `/v1` on `host` is removed automatically.
 - `api_key` can also come from the `AI_CORTEX_API_KEY` environment variable, or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` depending on the provider.
-- CLI flags override the file: `--provider=`, `--host=`, `--model=`, `--api-key=`, `--max-tokens=`.
+- CLI flags override the file for one session: `--provider=`, `--host=`, `--model=`, `--api-key=`, `--max-tokens=`, `--context-window=`, `--max-turns=`, `--bash-timeout=`.
+- `run_bash` commands that exceed `bash_timeout` are stopped together with any processes they started; very long command output is shortened (start and end kept).
 
 For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it accepts network connections. For vLLM, enable tool calling, e.g. `vllm serve <model> --enable-auto-tool-choice --tool-call-parser hermes`.
 
@@ -133,7 +136,7 @@ Each run of `ai-cortex` is a session, saved after every turn to `~/.ai-cortex/se
 2. The LLM decides which tool(s) to call
 3. AI-Cortex executes the tool and feeds the result back
 4. The LLM either calls another tool or responds with a summary
-5. Repeat until done (max 15 turns)
+5. Repeat until done. After `max_turns` replies (default 50) it asks whether to keep going
 
 ## Development
 

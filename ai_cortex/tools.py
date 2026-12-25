@@ -1,11 +1,14 @@
 import difflib
 import os
 import re
+import signal
 import subprocess
 import time
 
 from ai_cortex.web import fetch_url
 
+BASH_TIMEOUT = 300
+BASH_MAX_OUTPUT_CHARS = 20_000
 READ_DEFAULT_LIMIT = 200
 READ_MAX_CHARS = 20_000
 SEARCH_MAX_MATCHES = 30
@@ -171,21 +174,54 @@ def write_edit(path: str, updated: str, start: int, end: int, replaced: int, not
             + numbered_snippet(updated, start, end))
 
 
-def run_bash(command: str) -> str:
+def stop_process_tree(proc: subprocess.Popen):
     try:
-        result = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=30
-        )
-        output = result.stdout
-        if result.stderr:
-            output += f"\nSTDERR: {result.stderr}"
-        if result.returncode != 0:
-            output += f"\nExit code: {result.returncode}"
-        return output or "(no output)"
-    except subprocess.TimeoutExpired:
-        return "Error: command timed out after 30 seconds"
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        proc.kill()
+
+
+def cap_output(text: str) -> str:
+    if len(text) <= BASH_MAX_OUTPUT_CHARS:
+        return text
+    half = BASH_MAX_OUTPUT_CHARS // 2
+    removed = len(text) - 2 * half
+    return text[:half] + f"\n[... {removed:,} characters of output removed ...]\n" + text[-half:]
+
+
+def format_command_output(stdout: str, stderr: str) -> str:
+    output = stdout or ""
+    if stderr:
+        output += f"\nSTDERR: {stderr}"
+    return output
+
+
+def run_bash(command: str) -> str:
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    try:
+        proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, text=True, errors="replace", **extra)
     except Exception as e:
         return f"Error: {e}"
+    try:
+        stdout, stderr = proc.communicate(timeout=BASH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        stop_process_tree(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except Exception:
+            stdout, stderr = "", ""
+        partial = format_command_output(stdout, stderr).strip()
+        note = (f"Error: command timed out after {BASH_TIMEOUT} seconds and was stopped "
+                "(the limit is bash_timeout in ~/.ai-cortex/config.yaml).")
+        return note + (f"\nOutput before it was stopped:\n{cap_output(partial)}" if partial else "")
+    output = format_command_output(stdout, stderr)
+    if proc.returncode != 0:
+        output += f"\nExit code: {proc.returncode}"
+    return cap_output(output) or "(no output)"
 
 
 def list_dir(path: str = ".") -> str:
@@ -348,11 +384,15 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "run_bash",
-            "description": "Run a bash command and return its output",
+            "description": (
+                "Run a shell command and return its output and exit code. Commands are stopped if they run "
+                "longer than the configured time limit (default 5 minutes). Very long output is shortened. "
+                "Do not start commands that wait for input or never finish (servers, watch modes)."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "Bash command to run"}
+                    "command": {"type": "string", "description": "Shell command to run"}
                 },
                 "required": ["command"],
             },

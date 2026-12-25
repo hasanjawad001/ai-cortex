@@ -147,3 +147,32 @@ def test_fetch_url_asks_permission(agent, monkeypatch):
     monkeypatch.setattr(main.console, "input", lambda prompt: asked.append(prompt) or "n")
     history, _ = agent([{"tool_calls": [call("c1", "fetch_url", url="http://127.0.0.1:9/page")]}, {"content": "ok"}])
     assert asked and "denied" in tool_replies(history)[0]["content"]
+
+
+def endless_tool_calls(count, tmp_path):
+    return [{"tool_calls": [call(f"c{i}", "list_dir", path=str(tmp_path / f"d{i}"))]} for i in range(count)]
+
+
+def test_max_turns_stops_when_not_interactive(agent, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "MAX_TURNS", 3)
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: False)
+    history, backend = agent(endless_tool_calls(5, tmp_path))
+    assert len(backend.calls) == 3
+    assert "Stopped after 3 model replies" in main.console.file.getvalue()
+
+
+def test_max_turns_asks_and_keeps_going(agent, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "MAX_TURNS", 2)
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
+    answers = iter(["y", "n"])
+    monkeypatch.setattr(main.console, "input", lambda prompt: next(answers))
+    history, backend = agent(endless_tool_calls(10, tmp_path))
+    assert len(backend.calls) == 4
+    assert "Stopped after 4 model replies" in main.console.file.getvalue()
+
+
+def test_max_turns_finishing_answer_needs_no_prompt(agent, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "MAX_TURNS", 2)
+    monkeypatch.setattr(main.console, "input", lambda prompt: (_ for _ in ()).throw(AssertionError("asked")))
+    history, backend = agent(endless_tool_calls(1, tmp_path) + [{"content": "done"}])
+    assert history[-1]["content"] == "done"

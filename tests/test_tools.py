@@ -100,3 +100,48 @@ def test_write_file_and_list_dir(tmp_path):
     assert list_dir(str(tmp_path / "missing")).startswith("Error:")
     os.makedirs(tmp_path / "empty")
     assert list_dir(str(tmp_path / "empty")) == "(empty directory)"
+
+
+def test_run_bash_output_and_exit_code():
+    from ai_cortex.tools import run_bash
+    out = run_bash("echo hello; echo oops 1>&2; exit 3")
+    assert "hello" in out and "STDERR: oops" in out and "Exit code: 3" in out
+    assert run_bash("true") == "(no output)"
+
+
+def test_run_bash_timeout_stops_whole_process_tree(tmp_path, monkeypatch):
+    import time
+    from ai_cortex.tools import run_bash
+    monkeypatch.setattr(tools, "BASH_TIMEOUT", 1)
+    marker = tmp_path / "child_finished"
+    start = time.time()
+    out = run_bash(f"echo started; (sleep 3; touch {marker}) & sleep 10")
+    assert time.time() - start < 6
+    assert out.startswith("Error: command timed out after 1 seconds")
+    assert "bash_timeout" in out and "started" in out
+    time.sleep(3.5)
+    assert not marker.exists()
+
+
+def test_run_bash_does_not_wait_for_input(monkeypatch):
+    from ai_cortex.tools import run_bash
+    monkeypatch.setattr(tools, "BASH_TIMEOUT", 3)
+    read_end, write_end = os.pipe()
+    saved_stdin = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        out = run_bash("read line; echo got:$line")
+    finally:
+        os.dup2(saved_stdin, 0)
+        for fd in (saved_stdin, read_end, write_end):
+            os.close(fd)
+    assert "timed out" not in out and "got:" in out
+
+
+def test_run_bash_caps_huge_output(monkeypatch):
+    from ai_cortex.tools import run_bash
+    monkeypatch.setattr(tools, "BASH_MAX_OUTPUT_CHARS", 1000)
+    out = run_bash("seq 1 20000")
+    assert "characters of output removed" in out
+    assert out.startswith("1\n2\n") and out.rstrip().endswith("20000")
+    assert len(out) < 1200
