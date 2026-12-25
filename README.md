@@ -8,10 +8,11 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 
 - **Agentic loop** — model autonomously decides which tools to call and chains them together
 - **7 built-in tools** — `read_file`, `edit_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`
+- **Readable web pages** — `fetch_url` turns HTML into clean text (headings, lists, tables, code, links; no scripts or menus), reads long pages in chunks, and can `find` lines on a page
 - **Targeted edits** — `edit_file` replaces exact text (tolerates trailing-space and line-number-prefix mistakes) and shows a diff before applying
 - **Context management** — when the conversation nears the model's context window, old tool outputs are shortened, older turns are summarized, and as a last resort the oldest turns are dropped
 - **Streaming output** — responses appear token by token
-- **Permission prompts** — asks before running bash commands or writing files
+- **Permission prompts** — asks before running bash commands, writing or editing files, and fetching URLs
 - **Loop detection** — catches the model repeating the same action
 - **Error handling** — retries on failures, catches malformed tool calls
 - **Any LLM server** — local or remote Ollama, any OpenAI-compatible API (e.g. vLLM), or any Anthropic Messages-compatible API

@@ -3,7 +3,8 @@ import os
 import re
 import subprocess
 import time
-import urllib.request
+
+from ai_cortex.web import fetch_url
 
 READ_DEFAULT_LIMIT = 200
 READ_MAX_CHARS = 20_000
@@ -272,18 +273,6 @@ def search_files(pattern: str, path: str = ".", context: int = 2) -> str:
     return text + footer
 
 
-def fetch_url(url: str) -> str:
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "cortex/0.1"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            content = resp.read().decode("utf-8", errors="replace")
-        if len(content) > 2000:
-            return content[:2000] + f"\n... (truncated, {len(content)} chars total)"
-        return content
-    except Exception as e:
-        return f"Error: {e}"
-
-
 TOOL_FUNCTIONS = {
     "read_file": read_file,
     "write_file": write_file,
@@ -408,11 +397,18 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "fetch_url",
-            "description": "Fetch content from a URL. Returns first 2000 characters",
+            "description": (
+                "Fetch a web page (or JSON / plain text URL) and return it as readable text: headings, "
+                "paragraphs, lists, tables, code blocks and links, without scripts or menus. Returns "
+                "8,000 characters per call; if more remain, call again with offset to continue. Use find "
+                "to get only the lines matching a keyword or regex on a long page."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "URL to fetch"}
+                    "url": {"type": "string", "description": "Full URL starting with http:// or https://"},
+                    "offset": {"type": "integer", "description": "Character position to start from (1-based). Default 1."},
+                    "find": {"type": "string", "description": "Optional keyword or regex; returns only matching lines with context"},
                 },
                 "required": ["url"],
             },

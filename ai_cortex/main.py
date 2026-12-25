@@ -35,7 +35,7 @@ EMPTY_REPLY_NUDGE = (
 
 BACKEND = None
 CONTEXT = ContextManager(None)
-DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file"}
+DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file", "fetch_url"}
 PREVIEW_MAX_LINES = 30
 yolo_mode = False
 

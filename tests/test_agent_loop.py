@@ -139,3 +139,11 @@ def test_commands(monkeypatch, quiet_console):
     assert main.handle_command("/context", messages) is messages
     assert "tokens used" in quiet_console.file.getvalue()
     assert main.handle_command("/help", messages) is messages
+
+
+def test_fetch_url_asks_permission(agent, monkeypatch):
+    monkeypatch.setattr(main, "yolo_mode", False)
+    asked = []
+    monkeypatch.setattr(main.console, "input", lambda prompt: asked.append(prompt) or "n")
+    history, _ = agent([{"tool_calls": [call("c1", "fetch_url", url="http://127.0.0.1:9/page")]}, {"content": "ok"}])
+    assert asked and "denied" in tool_replies(history)[0]["content"]
