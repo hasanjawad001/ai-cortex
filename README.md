@@ -7,13 +7,14 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 ## Features
 
 - **Agentic loop** — model autonomously decides which tools to call and chains them together
-- **7 built-in tools** — `read_file`, `edit_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`
+- **8 built-in tools** — `read_file`, `edit_file`, `write_file`, `run_bash`, `list_dir`, `search_files`, `fetch_url`, `web_search`
+- **Web search** — `web_search` uses Exa's hosted search (no API key needed; an optional key raises limits) and pairs with `fetch_url` to read the full pages
 - **Readable web pages** — `fetch_url` turns HTML into clean text (headings, lists, tables, code, links; no scripts or menus), reads long pages in chunks, and can `find` lines on a page
 - **Targeted edits** — `edit_file` replaces exact text (tolerates trailing-space and line-number-prefix mistakes) and shows a diff before applying
 - **Saved sessions** — every conversation is saved locally; continue the latest one with `--continue` or pick one with `--resume`
 - **Context management** — when the conversation nears the model's context window, old tool outputs are shortened, older turns are summarized, and as a last resort the oldest turns are dropped
 - **Streaming output** — responses appear token by token
-- **Permission prompts** — asks before running bash commands, writing or editing files, and fetching URLs
+- **Permission prompts** — asks before running bash commands, writing or editing files, fetching URLs, and searching the web
 - **Loop detection** — catches the model repeating the same action
 - **Error handling** — retries on failures, catches malformed tool calls
 - **Any LLM server** — local or remote Ollama, any OpenAI-compatible API (e.g. vLLM), or any Anthropic Messages-compatible API
@@ -111,6 +112,8 @@ context_window: null        # null = use the size the server reports
 max_sessions: 50            # saved sessions to keep (0 = don't save)
 max_turns: 50               # model replies per request before asking "keep going?"
 bash_timeout: 300           # seconds a run_bash command may run before it is stopped
+web_search: true            # false removes the web_search tool
+exa_api_key: null           # optional; or set EXA_API_KEY
 ```
 
 - **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
@@ -121,6 +124,10 @@ bash_timeout: 300           # seconds a run_bash command may run before it is st
 - `run_bash` commands that exceed `bash_timeout` are stopped together with any processes they started; very long command output is shortened (start and end kept).
 
 For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it accepts network connections. For vLLM, enable tool calling, e.g. `vllm serve <model> --enable-auto-tool-choice --tool-call-parser hermes`.
+
+### Web search
+
+`web_search` sends your query to Exa's hosted search endpoint (`https://mcp.exa.ai/mcp`), the same keyless service OpenCode uses, and returns the top results with short excerpts. The model then reads the most useful page with `fetch_url`. It works without an API key; if you hit the free limit, add a key from Exa as `exa_api_key` in the config or the `EXA_API_KEY` environment variable. Queries leave your machine, so ai-cortex asks before each search in safe mode; set `web_search: false` to remove the tool entirely.
 
 ### Commands
 

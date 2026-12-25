@@ -5,6 +5,7 @@ import signal
 import subprocess
 import time
 
+from ai_cortex.search import web_search
 from ai_cortex.web import fetch_url
 
 BASH_TIMEOUT = 300
@@ -317,6 +318,7 @@ TOOL_FUNCTIONS = {
     "list_dir": list_dir,
     "search_files": search_files,
     "fetch_url": fetch_url,
+    "web_search": web_search,
 }
 
 TOOL_SCHEMAS = [
@@ -451,6 +453,25 @@ TOOL_SCHEMAS = [
                     "find": {"type": "string", "description": "Optional keyword or regex; returns only matching lines with context"},
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "Search the web and get the top results (title, URL, date and a relevant excerpt each). Use it for "
+                "current information or anything not in the user's files. The excerpts are partial: when you need "
+                "details, read the best result with fetch_url."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "What to search for, in a few keywords or a short question"},
+                    "num_results": {"type": "integer", "description": "How many results to return (1-10). Default 5."},
+                },
+                "required": ["query"],
             },
         },
     },

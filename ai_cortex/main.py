@@ -11,7 +11,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
 
-from ai_cortex import tools
+from ai_cortex import search, tools
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
 from ai_cortex.context import ContextManager, make_summarizer
@@ -36,12 +36,13 @@ EMPTY_REPLY_NUDGE = (
 )
 
 BACKEND = None
+ACTIVE_TOOLS = list(TOOL_SCHEMAS)
 SESSION = None
 MAX_SESSIONS = sessions.DEFAULT_MAX_SESSIONS
 RESUME_LIST_LIMIT = 15
 PREVIEW_CHARS = 200
 CONTEXT = ContextManager(None)
-DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file", "fetch_url"}
+DANGEROUS_TOOLS = {"run_bash", "write_file", "edit_file", "fetch_url", "web_search"}
 PREVIEW_MAX_LINES = 30
 yolo_mode = False
 
@@ -60,7 +61,8 @@ How to work:
    - read_file returns at most 200 lines per call. If it says more lines remain, the answer may be in the part you have NOT read yet: search or keep reading before you answer.
 3. Only say something is "not found" after you have searched for it with search_files using several keywords.
 4. To change part of an existing file, read it, then use edit_file. Use write_file only to create a new file or rewrite one completely.
-5. Call tools one at a time. When done, answer directly and concisely. If the user asks for a short answer (e.g. "in 2 lines"), keep to that length."""
+5. For current information or anything not in the user's files, use web_search, then read the most relevant result with fetch_url before answering.
+6. Call tools one at a time. When done, answer directly and concisely. If the user asks for a short answer (e.g. "in 2 lines"), keep to that length."""
 
 
 def build_system_prompt() -> str:
@@ -83,7 +85,7 @@ def chat_with_tools(messages: list[dict]) -> dict | None:
             console.print(escape(text), end="")
 
         try:
-            response = BACKEND.chat(messages, TOOL_SCHEMAS, on_text)
+            response = BACKEND.chat(messages, ACTIVE_TOOLS, on_text)
             if started_text:
                 console.print()
             return response
@@ -98,7 +100,7 @@ def chat_with_tools(messages: list[dict]) -> dict | None:
 
 def execute_tool(name: str, args: dict) -> str:
     func = TOOL_FUNCTIONS.get(name)
-    if not func:
+    if not func or name not in {t["function"]["name"] for t in ACTIVE_TOOLS}:
         return f"Error: unknown tool '{name}'"
     try:
         return func(**args)
@@ -343,7 +345,7 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS, MAX_TURNS
+    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS, MAX_TURNS, ACTIVE_TOOLS
 
     first_run = not config_exists()
     if "--setup" in sys.argv or first_run:
@@ -371,6 +373,9 @@ def main():
     try:
         MAX_TURNS = max(1, int(config.get("max_turns") or DEFAULTS["max_turns"]))
         tools.BASH_TIMEOUT = max(1, int(config.get("bash_timeout") or DEFAULTS["bash_timeout"]))
+        search.EXA_API_KEY = config.get("exa_api_key") or os.environ.get("EXA_API_KEY")
+        if str(config.get("web_search", True)).lower() in ("false", "0", "no", "off"):
+            ACTIVE_TOOLS = [t for t in TOOL_SCHEMAS if t["function"]["name"] != "web_search"]
     except (TypeError, ValueError):
         console.print("[red]max_turns and bash_timeout must be whole numbers.[/red]")
         sys.exit(1)
@@ -387,10 +392,10 @@ def main():
     with console.status(f"Connecting to {BACKEND.model}..."):
         detected = get_context_length()
     window = int(config.get("context_window") or detected or 0) or None
-    CONTEXT = ContextManager(window, TOOL_SCHEMAS, make_summarizer(summarize_with_backend))
+    CONTEXT = ContextManager(window, ACTIVE_TOOLS, make_summarizer(summarize_with_backend))
     ctx = format_tokens(window) if window else f"unknown (assuming {format_tokens(CONTEXT.context_window)})"
     console.print(f"Model: [yellow]{escape(BACKEND.model)}[/yellow] | Server: {BACKEND.name} @ {escape(BACKEND.host)} | Context: [yellow]{ctx}[/yellow]")
-    console.print(f"Tools: {len(TOOL_SCHEMAS)} | Mode: {mode}")
+    console.print(f"Tools: {len(ACTIVE_TOOLS)} | Mode: {mode}")
     console.print("Type your request or 'exit' to quit. Enter = send, Esc+Enter = new line, /help = commands.\n")
 
     MAX_SESSIONS = int(config.get("max_sessions") if config.get("max_sessions") is not None

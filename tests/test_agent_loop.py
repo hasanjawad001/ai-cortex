@@ -176,3 +176,17 @@ def test_max_turns_finishing_answer_needs_no_prompt(agent, monkeypatch, tmp_path
     monkeypatch.setattr(main.console, "input", lambda prompt: (_ for _ in ()).throw(AssertionError("asked")))
     history, backend = agent(endless_tool_calls(1, tmp_path) + [{"content": "done"}])
     assert history[-1]["content"] == "done"
+
+
+def test_web_search_asks_permission(agent, monkeypatch):
+    monkeypatch.setattr(main, "yolo_mode", False)
+    asked = []
+    monkeypatch.setattr(main.console, "input", lambda prompt: asked.append(prompt) or "n")
+    history, _ = agent([{"tool_calls": [call("c1", "web_search", query="anything")]}, {"content": "ok"}])
+    assert asked and "denied" in tool_replies(history)[0]["content"]
+
+
+def test_disabled_tool_cannot_run(agent, monkeypatch):
+    monkeypatch.setattr(main, "ACTIVE_TOOLS", [t for t in main.TOOL_SCHEMAS if t["function"]["name"] != "web_search"])
+    history, _ = agent([{"tool_calls": [call("c1", "web_search", query="anything")]}, {"content": "ok"}])
+    assert "unknown tool" in tool_replies(history)[0]["content"]
