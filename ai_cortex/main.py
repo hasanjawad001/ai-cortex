@@ -56,13 +56,18 @@ Environment:
 How to work:
 1. Use tools to look at files. Never guess file contents.
 2. Finding information in files:
-   - Use search_files first (it works on a single file or a directory). Try several related keywords in one regex, e.g. 'timeout|retry|max_attempts'.
+   - Start with search_files (it works on a single file or a directory), not read_file: reading a big file from the top wastes context. Try several related keywords in one regex, e.g. 'timeout|retry|max_attempts'.
    - Then read_file with offset/limit around the matching line numbers to get the full details.
    - read_file returns at most 200 lines per call. If it says more lines remain, the answer may be in the part you have NOT read yet: search or keep reading before you answer.
 3. Only say something is "not found" after you have searched for it with search_files using several keywords.
 4. To change part of an existing file, read it, then use edit_file. Use write_file only to create a new file or rewrite one completely.
 5. For current information or anything not in the user's files, use web_search, then read the most relevant result with fetch_url before answering.
-6. Call tools one at a time. When done, answer directly and concisely. If the user asks for a short answer (e.g. "in 2 lines"), keep to that length."""
+6. Call tools one at a time.
+7. Answering:
+   - Answer directly. Talk to the user as "you"; their files describe their work, not yours.
+   - If the user asks for a length (e.g. "in 3 lines"), use exactly that many lines.
+   - Fill the answer with the most useful concrete details you found: exact names, dates, numbers, file paths, and what still needs to be done. Prefer specifics over general statements.
+   - Only state what the sources say; keep conditions attached to the facts they belong to."""
 
 
 def build_system_prompt() -> str:
@@ -288,12 +293,18 @@ def pick_session() -> dict | None:
         return None
     here = os.getcwd()
     console.print("Recent sessions ([cyan]*[/cyan] = this folder):")
+    current_id = SESSION.id if SESSION else None
     for i, data in enumerate(found, 1):
         mark = "[cyan]*[/cyan]" if data.get("cwd") == here else " "
-        console.print(f"  {i:>2}) {mark} {escape(sessions.describe(data))}")
+        label = "  [green](current)[/green]" if data.get("id") == current_id else ""
+        console.print(f"  {i:>2}) {mark} {escape(sessions.describe(data))}{label}")
     answer = console.input("Pick a session number (Enter to cancel): ").strip()
     if answer.isdigit() and 1 <= int(answer) <= len(found):
-        return found[int(answer) - 1]
+        chosen = found[int(answer) - 1]
+        if chosen.get("id") == current_id:
+            console.print("[dim]You are already in this session.[/dim]\n")
+            return None
+        return chosen
     console.print("[dim]Cancelled.[/dim]\n")
     return None
 

@@ -166,3 +166,21 @@ def test_resume_command_cancel_keeps_conversation(app, monkeypatch):
 def test_resume_with_no_sessions(app):
     assert main.pick_session() is None
     assert "No saved sessions yet" in app.file.getvalue()
+
+
+def test_resume_list_labels_current_session(app, monkeypatch):
+    main.persist(main.new_conversation() + chat(("older topic", "a"))[1:])
+    main.begin_new_session()
+    current = main.new_conversation() + chat(("current topic", "b"))[1:]
+    monkeypatch.setattr(main.console, "input", lambda prompt: "")
+    main.handle_command("/resume", current)
+    listing = [l for l in app.file.getvalue().splitlines() if ") " in l]
+    assert "current topic" in listing[0] and "(current)" in listing[0]
+    assert "older topic" in listing[1] and "(current)" not in listing[1]
+
+
+def test_picking_current_session_keeps_conversation(app, monkeypatch):
+    current = main.new_conversation() + chat(("current topic", "b"))[1:]
+    monkeypatch.setattr(main.console, "input", lambda prompt: "1")
+    assert main.handle_command("/resume", current) is current
+    assert "already in this session" in app.file.getvalue()

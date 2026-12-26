@@ -13,6 +13,8 @@ BASH_MAX_OUTPUT_CHARS = 20_000
 READ_DEFAULT_LIMIT = 200
 READ_MAX_CHARS = 20_000
 SEARCH_MAX_MATCHES = 30
+SUGGEST_READ_PADDING = 5
+SUGGEST_READ_MAX_LINES = 80
 SEARCH_TIME_LIMIT = 10
 SEARCH_MAX_FILE_BYTES = 2_000_000
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
@@ -256,6 +258,7 @@ def search_files(pattern: str, path: str = ".", context: int = 2) -> str:
     context = max(0, min(int(context or 0), 10))
     start = time.time()
     blocks, n_matches, files_scanned, timed_out = [], 0, 0, False
+    first_file, first_ranges = None, []
 
     for fp in _iter_files(path):
         if time.time() - start > SEARCH_TIME_LIMIT:
@@ -283,6 +286,8 @@ def search_files(pattern: str, path: str = ".", context: int = 2) -> str:
                 ranges[-1][1] = hi
             else:
                 ranges.append([lo, hi])
+        if first_file is None:
+            first_file, first_ranges = fp, ranges
         hit_set = set(hits)
         for lo, hi in ranges:
             body = "\n".join(
@@ -306,8 +311,20 @@ def search_files(pattern: str, path: str = ".", context: int = 2) -> str:
     if timed_out:
         notes.append("search time limit reached; use a narrower path")
     footer = f"\n[{n_matches} matching lines shown" + (f"; {'; '.join(notes)}" if notes else "") + \
-             ". Use read_file(path, offset, limit) to read more around a match.]"
+             ". These are only short snippets. Before answering, read the full section with " + \
+             suggest_read(first_file, first_ranges) + "]"
     return text + footer
+
+
+def suggest_read(path: str, ranges: list[list[int]]) -> str:
+    start = max(0, ranges[0][0] - SUGGEST_READ_PADDING)
+    end = start
+    for lo, hi in ranges:
+        if hi + SUGGEST_READ_PADDING - start > SUGGEST_READ_MAX_LINES:
+            break
+        end = hi + SUGGEST_READ_PADDING
+    end = max(end, min(ranges[0][1] + SUGGEST_READ_PADDING, start + SUGGEST_READ_MAX_LINES))
+    return f'read_file(path="{path}", offset={start + 1}, limit={end - start + 1}).'
 
 
 TOOL_FUNCTIONS = {

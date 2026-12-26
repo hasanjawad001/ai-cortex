@@ -145,3 +145,14 @@ def test_run_bash_caps_huge_output(monkeypatch):
     assert "characters of output removed" in out
     assert out.startswith("1\n2\n") and out.rstrip().endswith("20000")
     assert len(out) < 1200
+
+
+def test_search_suggests_a_concrete_read_of_the_matching_section(tmp_path):
+    lines = [f"filler {i}" for i in range(1, 301)]
+    lines[149] = "## Section: retry policy"
+    lines[154] = "max_attempts = 5"
+    lines[279] = "unrelated retry mention far away"
+    path = make_file(tmp_path, "notes.md", lines)
+    out = search_files("retry|max_attempts", path, context=1)
+    assert out.rstrip().endswith(f'read_file(path="{path}", offset=144, limit=18).]')
+    assert "only short snippets" in out
