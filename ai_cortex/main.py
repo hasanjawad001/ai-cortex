@@ -11,7 +11,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
 
-from ai_cortex import search, tools
+from ai_cortex import learning, search, tools
 from ai_cortex.tools import TOOL_FUNCTIONS, TOOL_SCHEMAS
 from ai_cortex.config import DEFAULTS, config_exists, load_config, resolve_api_key, save_config
 from ai_cortex.context import ContextManager, make_summarizer
@@ -36,6 +36,7 @@ EMPTY_REPLY_NUDGE = (
 )
 
 BACKEND = None
+LEARNED = ""
 ACTIVE_TOOLS = list(TOOL_SCHEMAS)
 SESSION = None
 MAX_SESSIONS = sessions.DEFAULT_MAX_SESSIONS
@@ -70,12 +71,44 @@ How to work:
    - Only state what the sources say; keep conditions attached to the facts they belong to."""
 
 
+LEARNED_SECTION = """
+
+What you learned from previous sessions with this user (use it when relevant; the user's current instructions take priority):
+{learned}"""
+
+
 def build_system_prompt() -> str:
-    return SYSTEM_PROMPT_TEMPLATE.format(
+    prompt = SYSTEM_PROMPT_TEMPLATE.format(
         cwd=os.getcwd(),
         os_name=f"{platform.system()} {platform.release()}",
         date=datetime.date.today().isoformat(),
     )
+    return prompt + LEARNED_SECTION.format(learned=LEARNED) if LEARNED.strip() else prompt
+
+
+def learning_chat(messages: list[dict]) -> str:
+    return BACKEND.chat(messages, [], lambda _: None)["content"]
+
+
+def update_learning(config: dict) -> str:
+    total = len(learning.pending_sessions())
+    try:
+        with console.status("Checking previous sessions...") as status:
+            def progress(i, n, data):
+                status.update(f"Learning from previous sessions {i}/{n}: {escape(data.get('title') or data['id'])} "
+                              "(Ctrl+C to skip the rest)")
+            report = learning.run_learning(
+                learning_chat, CONTEXT.context_window,
+                int(config.get("learning_local_max_tokens") or learning.DEFAULT_LOCAL_MAX_TOKENS),
+                int(config.get("learning_global_max_tokens") or learning.DEFAULT_GLOBAL_MAX_TOKENS),
+                progress)
+    except KeyboardInterrupt:
+        console.print("[yellow]Learning paused; it will continue next time you start ai-cortex.[/yellow]")
+        return learning.read_global()
+    if total:
+        failed = f", {len(report.failed)} failed" if report.failed else ""
+        console.print(f"[dim]Learned from {len(report.learned)} previous session(s){failed}.[/dim]")
+    return report.global_text
 
 
 def chat_with_tools(messages: list[dict]) -> dict | None:
@@ -315,6 +348,14 @@ def handle_command(command: str, messages: list[dict]) -> list[dict]:
         begin_new_session()
         console.print("[dim]Conversation cleared. Started a new session.[/dim]\n")
         return new_conversation()
+    if name == "/learning":
+        text = learning.read_global()
+        if text:
+            console.print(f"[dim]From {escape(learning.global_path())}:[/dim]")
+            console.print(escape(text) + "\n")
+        else:
+            console.print("[dim]Nothing learned yet. Learning runs when ai-cortex starts.[/dim]\n")
+        return messages
     if name == "/resume":
         persist(messages)
         chosen = pick_session()
@@ -327,7 +368,8 @@ def handle_command(command: str, messages: list[dict]) -> list[dict]:
                       f"{turns} turns, {len(messages)} messages.[/dim]\n")
         return messages
     console.print("[dim]Commands: /context = show context usage, /clear = start a fresh conversation, "
-                  "/resume = continue a saved session, exit = quit.[/dim]\n")
+                  "/resume = continue a saved session, /learning = show what was learned from past sessions, "
+                  "exit = quit.[/dim]\n")
     return messages
 
 
@@ -356,7 +398,7 @@ def make_input_reader():
 
 
 def main():
-    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS, MAX_TURNS, ACTIVE_TOOLS
+    global yolo_mode, BACKEND, CONTEXT, MAX_SESSIONS, MAX_TURNS, ACTIVE_TOOLS, LEARNED
 
     first_run = not config_exists()
     if "--setup" in sys.argv or first_run:
@@ -411,6 +453,8 @@ def main():
 
     MAX_SESSIONS = int(config.get("max_sessions") if config.get("max_sessions") is not None
                        else sessions.DEFAULT_MAX_SESSIONS)
+    if str(config.get("learning", True)).lower() not in ("false", "0", "no", "off"):
+        LEARNED = update_learning(config)
     messages = new_conversation()
     begin_new_session()
     resume_arg = next((a for a in sys.argv[1:] if a.startswith("--resume=")), None)

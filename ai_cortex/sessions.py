@@ -92,10 +92,11 @@ def session_files() -> list[str]:
 
 def prune_sessions(max_sessions: int):
     for path in session_files()[max_sessions:]:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        for target in (path, path.removesuffix(".json") + ".learning_local.md"):
+            try:
+                os.remove(target)
+            except OSError:
+                pass
 
 
 def read_session(path: str) -> dict | None:

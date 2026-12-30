@@ -12,6 +12,7 @@ AI-Cortex gives you an agentic coding assistant that runs 100% locally — no AP
 - **Readable web pages** — `fetch_url` turns HTML into clean text (headings, lists, tables, code, links; no scripts or menus), reads long pages in chunks, and can `find` lines on a page
 - **Targeted edits** — `edit_file` replaces exact text (tolerates trailing-space and line-number-prefix mistakes) and shows a diff before applying
 - **Saved sessions** — every conversation is saved locally; continue the latest one with `--continue` or pick one with `--resume`
+- **Learning from past sessions** — at startup, ai-cortex distills each saved session into short notes (context, rules, mistakes) and merges them into one file that is added to the system prompt, so it remembers what you told it
 - **Context management** — when the conversation nears the model's context window, old tool outputs are shortened, older turns are summarized, and as a last resort the oldest turns are dropped
 - **Streaming output** — responses appear token by token
 - **Permission prompts** — asks before running bash commands, writing or editing files, fetching URLs, and searching the web
@@ -114,6 +115,9 @@ max_turns: 50               # model replies per request before asking "keep goin
 bash_timeout: 300           # seconds a run_bash command may run before it is stopped
 web_search: true            # false removes the web_search tool
 exa_api_key: null           # optional; or set EXA_API_KEY
+learning: true              # learn from past sessions at startup
+learning_local_max_tokens: 1000   # notes per session
+learning_global_max_tokens: 5000  # merged notes added to the system prompt
 ```
 
 - **`provider: ollama`** — talks to an Ollama server (local or remote). Context size is read from the server at startup.
@@ -125,13 +129,17 @@ exa_api_key: null           # optional; or set EXA_API_KEY
 
 For a remote Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so it accepts network connections. For vLLM, enable tool calling, e.g. `vllm serve <model> --enable-auto-tool-choice --tool-call-parser hermes`.
 
+### Learning from past sessions
+
+When ai-cortex starts, it looks for saved sessions it has not learned from yet (or that changed because you resumed them) and asks the model to write a short `<session>.learning_local.md` next to each (at most `learning_local_max_tokens`): durable **context**, **rules** you stated, and **mistakes** with their corrections. It then merges all of them into `~/.ai-cortex/learning_global.md` (at most `learning_global_max_tokens`, newest notes win conflicts) and adds that to the system prompt of every new session. Each session is learned from only once, the merged file is rebuilt only when something changed, and a session's notes are deleted together with the session. The first run may take a while if you already have many sessions; a progress line is shown and Ctrl+C skips the rest until next start. Everything stays on your machine (private files); set `learning: false` to turn it off. `learning_global.md` is regenerated automatically, so edits to it are overwritten.
+
 ### Web search
 
 `web_search` sends your query to Exa's hosted search endpoint (`https://mcp.exa.ai/mcp`), the same keyless service OpenCode uses, and returns the top results with short excerpts. The model then reads the most useful page with `fetch_url`. It works without an API key; if you hit the free limit, add a key from Exa as `exa_api_key` in the config or the `EXA_API_KEY` environment variable. Queries leave your machine, so ai-cortex asks before each search in safe mode; set `web_search: false` to remove the tool entirely.
 
 ### Commands
 
-Inside a session: `/context` shows how much of the context budget is used, `/clear` starts a fresh conversation, `/resume` switches to a saved session, `/help` lists commands, `exit` quits.
+Inside a session: `/context` shows how much of the context budget is used, `/clear` starts a fresh conversation, `/resume` switches to a saved session, `/learning` shows what was learned from past sessions, `/help` lists commands, `exit` quits.
 
 ### Sessions
 

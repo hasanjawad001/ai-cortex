@@ -4,7 +4,8 @@ import yaml
 CONFIG_DIR = os.path.expanduser("~/.ai-cortex")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.yaml")
 CONFIG_KEYS = ("provider", "model", "host", "api_key", "max_tokens", "context_window", "max_sessions", "max_turns", "bash_timeout",
-               "web_search", "exa_api_key")
+               "web_search", "exa_api_key", "learning", "learning_local_max_tokens",
+               "learning_global_max_tokens")
 
 DEFAULTS = {
     "provider": "ollama",
@@ -18,6 +19,9 @@ DEFAULTS = {
     "bash_timeout": 300,
     "web_search": True,
     "exa_api_key": None,
+    "learning": True,
+    "learning_local_max_tokens": 1000,
+    "learning_global_max_tokens": 5000,
 }
 
 
